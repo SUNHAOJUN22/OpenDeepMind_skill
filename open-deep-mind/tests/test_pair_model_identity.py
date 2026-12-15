@@ -129,6 +129,33 @@ class PairedModelIdentityTests(unittest.TestCase):
         self.assertEqual(result["paired_runs"], 1)
         self.assertEqual(result["unversioned_paired_runs"], 1)
 
+    def test_blank_snapshots_are_unverified_and_never_match_a_known_version(self):
+        for version in ("", " \t "):
+            with self.subTest(version=version):
+                left, right = row("opendeepmind_full"), row("no_skill", version=version)
+                self.assertEqual(self.pair(left, right)["paired_runs"], 0)
+                del left[1]["model_version"]
+                result = self.pair(left, right)
+                self.assertEqual(result["paired_runs"], 1)
+                self.assertEqual(result["unversioned_paired_runs"], 1)
+
+    def test_judge_means_report_only_observed_sample_counts(self):
+        left = {("R01", i): row("opendeepmind_full") for i in (1, 2)}
+        right = {("R01", i): row("no_skill") for i in (1, 2)}
+        for records in (left, right):
+            for (_, rep), (_, run, _) in records.items():
+                run["repetition"] = rep
+        left[("R01", 1)][2]["judge_score"] = 0
+        left[("R01", 2)][2]["judge_score"] = 40
+        right[("R01", 1)][2]["judge_score"] = 12
+        metrics = AGG.build_metrics(list(left.values()))
+        self.assertEqual(metrics["judge_score_count"], 2)
+        self.assertEqual(metrics["judge_score_mean"], 20)
+        pair = AGG.paired_comparison(left, right)
+        self.assertEqual(pair["paired_runs"], 2)
+        self.assertEqual(pair["judge_paired_runs"], 1)
+        self.assertEqual(pair["mean_judge_score_delta_left_minus_right"], -12)
+
     def test_cli_preserves_individual_metrics_but_excludes_incompatible_pairs(self):
         rows = [row("opendeepmind_full", model="model-a"), row("no_skill", model="model-b", passed=False)]
         with tempfile.TemporaryDirectory() as tmp:

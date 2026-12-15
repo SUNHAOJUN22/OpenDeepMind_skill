@@ -117,6 +117,8 @@ class BenchmarkIdentityTests(unittest.TestCase):
         report = self._aggregate_slots(slots, [(slots[0], True), (slots[1], False)])
         self.assertEqual(report["complete_runs"], 2)
         self.assertEqual(report["configurations"]["no_skill"]["case_pass_rate"], 0.5)
+        self.assertEqual(report["manifest_scope"], "custom")
+        self.assertIsNone(report["design_expected_runs"])
         self.assertTrue(report["artifact_set_complete"])
         self.assertFalse(report["publication_ready"])
 

@@ -155,6 +155,10 @@ def _nonnegative_integer(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _valid_repetition(value: Any) -> bool:
+    return _nonnegative_integer(value) and 1 <= value <= MAX_SAFE_INTEGER
+
+
 def _nullable_bool(value: Any) -> bool:
     return value is None or isinstance(value, bool)
 
@@ -221,9 +225,7 @@ def validate_run_record(run: dict[str, Any]) -> list[str]:
     if "execution_conditions" in run:
         errors.extend(validate_execution_conditions(run["execution_conditions"]))
 
-    repetition = run.get("repetition")
-    if not (isinstance(repetition, int) and not isinstance(repetition, bool)
-            and 1 <= repetition <= MAX_SAFE_INTEGER):
+    if not _valid_repetition(run.get("repetition")):
         errors.append(f"repetition must be an integer between 1 and {MAX_SAFE_INTEGER}")
     if not isinstance(run.get("route"), str) or run["route"] not in RUN_ROUTES:
         errors.append(f"route must be one of {sorted(RUN_ROUTES)}")
@@ -323,6 +325,8 @@ def validate_grading_record(grade: dict[str, Any]) -> list[str]:
     for field in ("case_id", "configuration"):
         if field in grade and (not isinstance(grade[field], str) or not grade[field].strip()):
             errors.append(f"{field} must be a non-empty string")
+    if "repetition" in grade and not _valid_repetition(grade["repetition"]):
+        errors.append(f"repetition must be an integer between 1 and {MAX_SAFE_INTEGER}")
 
     assertions = grade.get("assertion_results")
     if not isinstance(assertions, list):
@@ -456,7 +460,6 @@ def build_metrics(rows: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any
         value = get_assertion_pass_rate(grade)
         if value is not None:
             pass_rates.append(value)
-        blocker_flags.append(bool(grade.get("red_blockers", [])))
         # Internal consistency of the recorded run, not external execution attestation.
         rc = run.get("route") == case.get("expected_route")
         score_route = CONFIG_MAP.get(run.get("configuration"), {}).get("score_routing_accuracy", True)
@@ -464,6 +467,7 @@ def build_metrics(rows: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any
             route_flags.append(rc)
         ft = false_triz_activation(case, run)
         false_triz_flags.append(ft)
+        blocker_flags.append(bool(grade.get("red_blockers")) or ft or grade.get("triz_false_activation") is True)
         ml = grade.get("module_leakage")
         if isinstance(ml, bool):
             leakage_flags.append(ml)
@@ -500,6 +504,7 @@ def build_metrics(rows: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any
         "triz_false_activation_rate": rate(false_triz_flags),
         "module_leakage_rate": rate(leakage_flags),
         "judge_score_mean": mean(judge_scores),
+        "judge_score_count": len(judge_scores),
         "rival_model_coverage": rate(rival_flags),
         "falsifier_coverage": rate(falsifier_flags),
         "mean_tokens": mean(tokens),
@@ -510,6 +515,12 @@ def build_metrics(rows: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any
         "cost_missing_runs": missing_cost_runs,
         "cost_summaries": summarize_cost_groups(costs),
     }
+
+
+def _model_version(run: dict[str, Any]) -> str | None:
+    """Preserve literal snapshot IDs, treating blank and absent IDs as unverified."""
+    version = run.get("model_version")
+    return version if isinstance(version, str) and version.strip() else None
 
 
 def paired_comparison(
@@ -534,9 +545,12 @@ def paired_comparison(
         rc, rrun, rgrade = right_rows[key]
         # Pair only observations with the same model snapshot and execution conditions.
         # Preserve all valid individual observations even when a pair is excluded.
-        reasons = [code for field, code in (
-            ("model", "MODEL_MISMATCH"), ("model_version", "MODEL_VERSION_MISMATCH"),
-        ) if lrun.get(field) != rrun.get(field)]
+        reasons = []
+        if lrun.get("model") != rrun.get("model"):
+            reasons.append("MODEL_MISMATCH")
+        left_version = _model_version(lrun)
+        if left_version != _model_version(rrun):
+            reasons.append("MODEL_VERSION_MISMATCH")
         left_conditions = lrun.get("execution_conditions")
         right_conditions = rrun.get("execution_conditions")
         if not isinstance(left_conditions, dict) or not isinstance(right_conditions, dict):
@@ -553,7 +567,7 @@ def paired_comparison(
         if reasons:
             excluded_pairs.append({"case_id": key[0], "repetition": key[1], "reason_codes": reasons})
             continue
-        if not lrun.get("model_version"):
+        if left_version is None:
             unversioned_pairs += 1
         la, ra = get_assertion_pass_rate(lgrade), get_assertion_pass_rate(rgrade)
         if la is not None and ra is not None:
@@ -600,6 +614,7 @@ def paired_comparison(
         "case_pass_ties": ties,
         "mean_assertion_pass_rate_delta_left_minus_right": mean(assertion_deltas),
         "mean_judge_score_delta_left_minus_right": mean(judge_deltas),
+        "judge_paired_runs": len(judge_deltas),
         "mean_tokens_delta_left_minus_right": mean(token_deltas),
         "mean_duration_ms_delta_left_minus_right": mean(duration_deltas),
         "tokens_delta_distribution_left_minus_right": distribution(token_deltas),
@@ -608,6 +623,38 @@ def paired_comparison(
         "excluded_cost_pairs": excluded_cost_pairs,
         "cost_delta_summaries_left_minus_right": summarize_cost_groups(cost_deltas),
         "blind_pairwise_result": None,
+    }
+
+
+def workspace_design(
+    manifest: dict[str, Any], errors: list[str],
+) -> set[tuple[str, str, int]] | None:
+    """Reconstruct a generated workspace independently of its recorded slot list."""
+    # Legacy small fixtures declare only a slot list, sometimes with a split label.
+    # Report them as custom so they cannot imply coverage of an official split.
+    split = manifest.get("split")
+    if not {"cases", "configurations", "repetitions", "iteration", "status"}.intersection(manifest):
+        if split is not None and not isinstance(split, str):
+            errors.append("custom manifest split must be a string or null")
+        return None
+    if not isinstance(split, str) or split not in (*CONFIG["splits"], "all"):
+        errors.append("generated workspace requires a valid manifest split")
+        return set()
+    cases = {cid for cid, case in CASE_MAP.items() if split == "all" or case["split"] == split}
+    for field, expected in (("cases", cases), ("configurations", set(CONFIG_MAP))):
+        declared = manifest.get(field)
+        if (not isinstance(declared, list) or len(declared) != len(expected)
+                or not all(isinstance(item, str) for item in declared) or set(declared) != expected):
+            errors.append(f"manifest {field} do not match the {split} benchmark design")
+    repetitions = CONFIG["repetitions"]
+    if type(manifest.get("repetitions")) is not int or manifest["repetitions"] != repetitions:
+        errors.append(f"manifest repetitions must match the benchmark design ({repetitions})")
+    return {
+        (cid, cfg, rep)
+        for cid in cases
+        for cfg, definition in CONFIG_MAP.items()
+        if "all" in definition["case_categories"] or CASE_MAP[cid]["category"] in definition["case_categories"]
+        for rep in range(1, repetitions + 1)
     }
 
 
@@ -639,6 +686,7 @@ def main() -> int:
     indexed: dict[str, dict[tuple[str, int], tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]] = defaultdict(dict)
     incomplete: list[str] = []
     metadata_errors: list[str] = []
+    design = workspace_design(manifest, metadata_errors)
     seen_slots: set[tuple[str, str, int]] = set()
     expected_artifact_paths: set[Path] = set()
 
@@ -649,8 +697,7 @@ def main() -> int:
         case_id = slot.get("case_id")
         cfg = slot.get("configuration")
         rep = slot.get("repetition")
-        if (not isinstance(case_id, str) or not isinstance(cfg, str)
-                or isinstance(rep, bool) or not isinstance(rep, int) or not 1 <= rep <= MAX_SAFE_INTEGER):
+        if not isinstance(case_id, str) or not isinstance(cfg, str) or not _valid_repetition(rep):
             metadata_errors.append(f"invalid expected slot fields: {slot!r}")
             continue
         case = CASE_MAP.get(case_id)
@@ -669,6 +716,11 @@ def main() -> int:
         run_path = run_dir / "run_record.json"
         grade_path = run_dir / "grading.json"
         expected_artifact_paths.update((run_path, grade_path))
+        if design is not None and identity not in design:
+            metadata_errors.append(
+                f"run slot outside official split, case_categories or repetitions: {run_dir}"
+            )
+            continue
         if not run_path.exists() or not grade_path.exists():
             incomplete.append(str(run_dir))
             continue
@@ -708,6 +760,9 @@ def main() -> int:
         if grade.get("case_id") != case_id or grade.get("configuration") != cfg:
             metadata_errors.append(f"grading metadata mismatch: {run_dir}")
             continue
+        if grade.get("repetition", rep) != rep:
+            metadata_errors.append(f"grading repetition mismatch: {run_dir}")
+            continue
         configuration_errors = validate_configuration_run(run, CONFIG_MAP[cfg])
         if configuration_errors:
             metadata_errors.extend(
@@ -717,6 +772,10 @@ def main() -> int:
         row = (case, run, grade)
         by_cfg[cfg].append(row)
         indexed[cfg][(case_id, rep)] = row
+
+    if design is not None:
+        for identity in sorted(design - seen_slots):
+            metadata_errors.append(f"manifest missing official run slot: {identity!r}")
 
     for filename in ("run_record.json", "grading.json"):
         for artifact in workspace.rglob(filename):
@@ -775,7 +834,9 @@ def main() -> int:
     result = {
         "benchmark_version": CONFIG["benchmark_version"],
         "generated_from": str(workspace),
-        "manifest_split": manifest.get("split"),
+        "manifest_split": manifest.get("split") if isinstance(manifest.get("split"), str) else None,
+        "manifest_scope": "official_split" if design is not None else "custom",
+        "design_expected_runs": len(design) if design is not None else None,
         "expected_runs": expected_run_count,
         "complete_runs": complete_run_count,
         "configurations": configurations,
@@ -827,6 +888,8 @@ def main() -> int:
     print(json.dumps({
         "ok": True,
         "output": str(output),
+        "manifest_scope": result["manifest_scope"],
+        "design_expected_runs": result["design_expected_runs"],
         "expected_runs": expected_run_count,
         "complete_runs": complete_run_count,
         "incomplete": len(set(incomplete)),

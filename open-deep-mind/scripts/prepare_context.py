@@ -75,6 +75,33 @@ def _registry_float(value: str) -> float:
     return converted
 
 
+def _load_registry(raw: bytes) -> dict[str, Any]:
+    """Keep the registry JSON bounds consistent with the other artifact readers."""
+    try:
+        registry = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_registry_object,
+            parse_constant=_reject_registry_constant,
+            parse_float=_registry_float,
+        )
+    except RecursionError as exc:
+        raise ValueError("module registry nesting is too deep") from exc
+    if not isinstance(registry, dict):
+        raise ValueError("invalid module registry")
+    pending = [(registry, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if depth > 128:
+            raise ValueError("module registry nesting exceeds the 128-level budget")
+        if isinstance(value, str):
+            value.encode("utf-8", errors="strict")
+        elif isinstance(value, dict):
+            pending.extend((member, depth + 1) for pair in value.items() for member in pair)
+        elif isinstance(value, list):
+            pending.extend((member, depth + 1) for member in value)
+    return registry
+
+
 def prepare_context(
     route: str, *, triz_requested: bool = False, max_bytes: int = DEFAULT_MAX_BYTES,
     root: Path = ROOT,
@@ -88,14 +115,7 @@ def prepare_context(
         raise ValueError("max_bytes must be an integer from 1 to 8388608")
     root = root.resolve()
     registry_bytes = read_resource(root, "MODULES.json", 64 * 1024)
-    registry = json.loads(
-        registry_bytes,
-        object_pairs_hook=_unique_registry_object,
-        parse_constant=_reject_registry_constant,
-        parse_float=_registry_float,
-    )
-    if not isinstance(registry, dict):
-        raise ValueError("invalid module registry")
+    registry = _load_registry(registry_bytes)
     modules = registry.get("modules")
     if not isinstance(modules, list) or any(not isinstance(item, dict) for item in modules):
         raise ValueError("invalid module registry")
@@ -116,7 +136,10 @@ def prepare_context(
     for relative in paths:
         data = read_resource(root, relative, max_bytes - source_bytes)
         source_bytes += len(data)
-        sections.append(f"\n<!-- OpenDeepMind source: {relative} -->\n\n{data.decode('utf-8')}\n")
+        content = data.decode("utf-8")
+        if not content.removeprefix("\ufeff").strip():
+            raise ValueError(f"required resource is empty: {relative}")
+        sections.append(f"\n<!-- OpenDeepMind source: {relative} -->\n\n{content}\n")
         resources.append({"path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     context = "".join(sections)
     encoded = context.encode("utf-8")
@@ -156,6 +179,9 @@ def main() -> int:
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
         parser.error(str(exc))
     result["preparation_ms"] = (time.perf_counter() - started) * 1000
+    # Keep redirected bytes identical to the receipt, including on Windows.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if args.format == "markdown":
         sys.stdout.write(result["context"])
     else:

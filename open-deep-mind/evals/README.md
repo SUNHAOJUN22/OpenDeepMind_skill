@@ -80,7 +80,18 @@ A single successful response is not evidence of reliability. Multiple repetition
 
 ## 5. Workspace and run artifact contract
 
-Create the workspace with `create_workspace.py`. Its `manifest.json` enumerates **every expected run slot**; the aggregator uses that manifest as the source of truth, so a missing run directory cannot silently disappear from the denominator.
+Create the workspace with `create_workspace.py`. Its `manifest.json` enumerates **every expected run slot**. For generated workspaces the aggregator independently reconstructs the set from the official split, eligible configurations and repetition count. Removing both a slot and its files still leaves a missing-slot diagnostic. An extra repetition or a case from another split cannot enter the metrics.
+
+| Report field | Interpretation |
+|---|---|
+| `manifest_scope` | `official_split` checks a declared workspace design. `custom` describes a legacy slot list without design metadata. |
+| `expected_runs` | Number of entries actually listed in the manifest, including erroneous entries. |
+| `design_expected_runs` | Number required by the benchmark design, 114 for validation. Custom lists return null. |
+| `complete_runs` | Count of accepted run and grading pairs. |
+
+A custom manifest can describe a complete set of its own slots. It cannot establish full split coverage, even if it names a split. Grade files may include `repetition`. When present, this integer must match the run and its directory. A missing grade repetition retains the existing directory-based convention.
+
+验证集设计要求 114 个运行记录与评分记录对。即使同时删除记录和清单条目，聚合器也会报告缺项。旧版自定义清单仍可按列出的条目做局部统计，报告中的 `custom` 表示该结果不能证明整个数据集已完成。评分文件如声明重复编号，须与对应运行一致。
 
 Each `(case_id, configuration, repetition)` identity contributes at most once.
 Duplicate manifest entries are metadata errors, do not reweight metrics, and
@@ -293,7 +304,9 @@ mean_tokens
 mean_duration_ms
 ```
 
-For each declared comparison it also computes common-case/repetition paired deltas for assertion score, judge score, tokens and duration. Blind pairwise results remain a separate grading artifact when supplied.
+`red_blocker_rate` counts a run once if the grader lists a blocker, flags unauthorized TRIZ activation, or the recorded route or module loads demonstrate unauthorized activation. `triz_false_activation_rate` measures the route and module evidence directly.
+
+For each declared comparison it also computes common-case/repetition paired deltas for assertion score, judge score, tokens and duration. `judge_score_count` gives the denominator for each judge mean. `judge_paired_runs` counts compatible pairs with both scores recorded. A zero score is an observation. Blind pairwise results remain a separate grading artifact when supplied.
 
 Pairing checks the declared `model` and `model_version` and requires matching
 `execution_conditions`: effective sampling settings, reasoning settings, tool
@@ -305,7 +318,7 @@ with the case and repetition in `excluded_pairs`. `candidate_paired_runs` counts
 common case/repetition identities before compatibility checks; `paired_runs`
 counts only compatible pairs. Individual configuration metrics and artifact
 completeness still describe all valid observations and are not rewritten or
-discarded. If both versions are absent/empty but conditions match, descriptive
+discarded. If both versions are absent, empty or whitespace-only but conditions match, descriptive
 pairing is preserved and counted in `unversioned_paired_runs`; it does not
 establish matched model snapshots. Legacy records without execution conditions
 remain usable for individual metrics but do not contribute paired deltas or wins.

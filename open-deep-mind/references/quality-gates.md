@@ -134,13 +134,18 @@ Do not award 5 merely because the answer is long.
 
 ## 5. Revision algorithm
 
-1. run red-blocker gate;
-2. score all dimensions;
-3. identify the lowest weighted contribution;
-4. choose a method that directly targets it;
-5. revise only the affected reasoning;
-6. rescore;
-7. record the delta and changed premise/model.
+1. Resolve red blockers first. If one persists, keep the verdict blocked and identify the evidence or intervention needed.
+2. Score each dimension \(s_i\) from 0 to 5 using its evidence and the anchors above.
+3. Compute the shortfall \(g_i=w_i(5-s_i)/5\) for each weight \(w_i\). Prioritize the largest positive shortfall that can affect the decision. Break ties by the risk of a wrong decision.
+4. Identify the missing evidence or reasoning step. If all shortfalls are zero, check the mode conditions and stop.
+5. Revise the affected reasoning and any conclusions that depend on it.
+6. Recheck blockers and rescore against the evidence.
+7. Record the score change and the premise, model or evidence that changed.
+
+For example, evidence quality at 3/5 leaves \(14(5-3)/5=5.6\) points open.
+Actionability at 5/5 leaves zero. Check the evidence first, even though
+actionability contributes fewer points to the total. The shortfall bounds the
+possible score gain. It does not predict how much a new test will improve the decision.
 
 Stop or reframe when:
 

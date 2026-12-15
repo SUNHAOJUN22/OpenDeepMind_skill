@@ -9,6 +9,12 @@
 
 ## Unreleased — artifact integrity and bilingual delivery
 
+- Count missing and blank model snapshot IDs as unverified in descriptive comparisons. Report observed judge sample counts for individual means and paired differences so a missing judgment cannot appear to cover a full comparison.
+- Check the official [benchmark design](open-deep-mind/evals/README.md#5-workspace-and-run-artifact-contract) independently of its manifest. A validation workspace with one omitted slot previously passed at 113 runs. CLI regressions cover missing and extra slots, split changes, grading repetition mismatches and red-blocker accounting. Legacy slot lists retain local completeness under `custom`. Investigate inconsistent records before comparing results. Existing cases, weights, baseline pin and publication authority are unchanged.
+- Verify the declared experiment arms, scopes and pinned baseline in the definition validator. A comparison could previously name the correct experiment yet compare an arm with itself. Mutation tests also exercise malformed IDs, fractional repetitions and duplicate assertions.
+- Emit UTF-8 context bytes matching the preparation receipt on redirected streams. Reject blank required resources and malformed or excessively nested registry data before preparing context. Hosts using a local code page should decode the stream as UTF-8. CLI tests compare byte counts and SHA-256 under a legacy output encoding.
+- Prioritize the largest decision-relevant weighted shortfall after resolving red blockers. The previous [revision rule](open-deep-mind/references/quality-gates.md#5-revision-algorithm) could select a fully satisfied four-point dimension ahead of evidence quality with 5.6 points still available. The worked check distinguishes possible score gain from the value of a new experiment. Scoring weights and thresholds stay unchanged.
+
 - Reject benchmark runs outside their configuration's declared case categories before counting completeness, individual metrics or paired comparisons; preserve valid categories, source artifacts and the independent publication gate.
 - Reject conflicting SHA-256 declarations for the same literal benchmark input path before admitting run metrics or paired observations; preserve consistent duplicates, distinct paths, ordering and original evidence.
 - Rebuild bilingual entry READMEs and scientific guides with four complete AI PNG schematics, source-linked equations and separate software/model/attestation boundaries.

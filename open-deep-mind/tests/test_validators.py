@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,39 @@ class ModuleValidationTests(unittest.TestCase):
         self.assertEqual(data["configurations"], 4)
         self.assertTrue(data["triz_ablation"])
         self.assertGreaterEqual(data["repetitions"], 3)
+
+    def test_benchmark_validator_rejects_design_drift_and_malformed_fields(self) -> None:
+        source = REPO / "open-deep-mind/evals"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            script = root / "scripts/validate_evals.py"
+            shutil.copyfile(source / "scripts/validate_evals.py", script)
+            mutations = (
+                ("benchmark-config.json", ("configurations", 1, "commit"), "9" * 40, "pinned"),
+                ("benchmark-config.json", ("configurations", 0, "kind"), "local-skill", "kind"),
+                ("benchmark-config.json", ("comparisons", 0, "right"), "opendeepmind_full", "right arm"),
+                ("benchmark-config.json", ("splits", "validation"), 1, "splits"),
+                ("benchmark-config.json", ("repetitions",), 3.5, "repetitions"),
+                ("benchmark-config.json", ("configurations", 0, "id"), [], "configuration set"),
+                ("evals.json", ("evals", 0, "category"), [], "category invalid"),
+                ("evals.json", ("evals", 0, "assertions"), ["repeated criterion", " repeated criterion "], "unique"),
+            )
+            for filename, keys, replacement, message in mutations:
+                with self.subTest(field=keys):
+                    for name in ("benchmark-config.json", "evals.json"):
+                        shutil.copyfile(source / name, root / name)
+                    data = json.loads((root / filename).read_text(encoding="utf-8"))
+                    parent = data
+                    for key in keys[:-1]:
+                        parent = parent[key]
+                    parent[keys[-1]] = replacement
+                    (root / filename).write_text(json.dumps(data), encoding="utf-8")
+                    result = run_script(str(script))
+                    self.assertEqual(result.returncode, 1)
+                    self.assertFalse(json.loads(result.stdout)["ok"])
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
 
     def test_behavioral_eval_is_measurement_not_runtime_module(self) -> None:
         config = json.loads((REPO / "open-deep-mind/evals/benchmark-config.json").read_text(encoding="utf-8"))

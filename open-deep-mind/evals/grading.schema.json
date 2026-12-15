@@ -6,6 +6,7 @@
   "properties": {
     "case_id": {"type": "string"},
     "configuration": {"type": "string"},
+    "repetition": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "assertion_results": {
       "type": "array",
       "items": {

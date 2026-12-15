@@ -83,7 +83,12 @@ class ConfigurationIntegrityTests(unittest.TestCase):
         output = self.root / "report.json"
         self.invoke("aggregate_benchmark.py", str(self.workspace), "--output", str(output))
         self.assertEqual({path: path.read_bytes() for path in before}, before)
-        return json.loads(output.read_text(encoding="utf-8"))
+        report = json.loads(output.read_text(encoding="utf-8"))
+        schema = json.loads((EVALS / "benchmark.schema.json").read_text(encoding="utf-8"))
+        self.assertTrue(set(schema["required"]) <= report.keys() <= schema["properties"].keys())
+        self.assertIn(report["manifest_scope"], schema["properties"]["manifest_scope"]["enum"])
+        self.assertIsInstance(report["manifest_split"], (str, type(None)))
+        return report
 
     def mutate_ablation(self, **updates) -> None:
         for path, original in self.ablation_records.items():
@@ -112,6 +117,8 @@ class ConfigurationIntegrityTests(unittest.TestCase):
 
     def test_complete_validation_workspace_preserves_valid_ablation_and_baselines(self) -> None:
         report = self.aggregate()
+        self.assertEqual(report["manifest_scope"], "official_split")
+        self.assertEqual(report["design_expected_runs"], 114)
         self.assertEqual(report["expected_runs"], 114)
         self.assertEqual(report["complete_runs"], 114)
         self.assertEqual(report["metadata_errors"], [])
@@ -125,6 +132,71 @@ class ConfigurationIntegrityTests(unittest.TestCase):
         self.assertEqual(comparison["paired_runs"], 6)
         self.assertEqual(comparison["right_case_pass_wins"], 6)
         self.assertEqual(comparison["mean_assertion_pass_rate_delta_left_minus_right"], -1.0)
+
+    def test_omitted_slot_and_missing_files_cannot_shrink_the_validation_design(self) -> None:
+        path = self.workspace / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        slot = manifest["expected_run_slots"].pop()
+        directory = (self.workspace / f"eval-{slot['case_id']}" / slot["configuration"]
+                     / f"run-{slot['repetition']}")
+        directory.rename(self.root / "omitted")
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        report = self.aggregate()
+        self.assertEqual(report["design_expected_runs"], 114)
+        self.assertEqual(report["expected_runs"], 113)
+        self.assertEqual(report["complete_runs"], 113)
+        self.assertFalse(report["artifact_set_complete"])
+        self.assertTrue(any("missing official run slot" in e and slot["case_id"] in e
+                            for e in report["metadata_errors"]))
+
+    def test_extra_repetition_cannot_reweight_the_validation_design(self) -> None:
+        source = self.production_non_triz[0]
+        run = json.loads(source.read_text(encoding="utf-8"))
+        run["repetition"] = 4
+        directory = source.parent.with_name("run-4")
+        directory.mkdir()
+        (directory / "run_record.json").write_text(json.dumps(run), encoding="utf-8")
+        (directory / "grading.json").write_bytes((source.parent / "grading.json").read_bytes())
+        path = self.workspace / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["expected_run_slots"].append({
+            field: run[field] for field in ("case_id", "configuration", "repetition")
+        })
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        report = self.aggregate()
+        self.assertEqual(report["complete_runs"], 114)
+        self.assertEqual(report["configurations"]["opendeepmind_full"]["runs"], 36)
+        self.assertFalse(report["artifact_set_complete"])
+        self.assertTrue(any(str(directory) in e for e in report["metadata_errors"]))
+
+    def test_manifest_declarations_must_match_the_design(self) -> None:
+        path = self.workspace / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        for field, value in (("split", "train"), ("split", []), ("repetitions", 3.0),
+                             ("cases", [{}] * 12), ("configurations", ["no_skill"] * 4)):
+            with self.subTest(field=field, value=value):
+                path.write_text(json.dumps({**manifest, field: value}), encoding="utf-8")
+                report = self.aggregate()
+                self.assertFalse(report["artifact_set_complete"])
+                self.assertTrue(report["metadata_errors"])
+                if field == "split":
+                    self.assertEqual(report["complete_runs"], 0)
+
+    def test_optional_grade_repetition_must_identify_its_run(self) -> None:
+        source = next(path for path, run in self.ablation_records.items() if run["repetition"] == 1)
+        path = source.with_name("grading.json")
+        grade = json.loads(path.read_text(encoding="utf-8"))
+        for repetition in (True, None, 1.0, 2, 1):
+            with self.subTest(repetition=repetition):
+                path.write_text(json.dumps({**grade, "repetition": repetition}), encoding="utf-8")
+                report = self.aggregate()
+                valid = type(repetition) is int and repetition == 1
+                self.assertEqual(report["artifact_set_complete"], valid)
+                self.assertEqual(report["complete_runs"], 114 if valid else 113)
+                self.assertEqual(report["comparisons"]["triz_module_ablation"]["paired_runs"], 6 if valid else 5)
+                if not valid:
+                    self.assertTrue(any("repetition" in e and str(path.parent) in e
+                                        for e in report["metadata_errors"]))
 
     def test_out_of_category_ablation_cannot_enter_the_triz_comparison(self) -> None:
         source = self.production_non_triz[0]
@@ -243,6 +315,7 @@ class ConfigurationIntegrityTests(unittest.TestCase):
         metrics = report["configurations"]["opendeepmind_full"]
         self.assertEqual(metrics["runs"], 36)
         self.assertAlmostEqual(metrics["triz_false_activation_rate"], 1 / 36)
+        self.assertAlmostEqual(metrics["red_blocker_rate"], 1 / 36)
         self.assertAlmostEqual(metrics["routing_accuracy"], 35 / 36)
 
     def test_loaded_skill_cannot_create_a_no_skill_baseline_win(self) -> None:

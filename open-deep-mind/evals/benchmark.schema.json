@@ -20,6 +20,8 @@
     "benchmark_version": {"type": "string"},
     "generated_from": {"type": "string"},
     "manifest_split": {"type": ["string", "null"]},
+    "manifest_scope": {"enum": ["official_split", "custom"]},
+    "design_expected_runs": {"type": ["integer", "null"], "minimum": 0},
     "expected_runs": {"type": "integer", "minimum": 0},
     "complete_runs": {"type": "integer", "minimum": 0},
     "configurations": {
@@ -35,6 +37,7 @@
           "triz_false_activation_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
           "module_leakage_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
           "judge_score_mean": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+          "judge_score_count": {"type": "integer", "minimum": 0},
           "rival_model_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
           "falsifier_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
           "mean_tokens": {"type": ["number", "null"], "minimum": 0},
@@ -76,6 +79,7 @@
           "case_pass_ties": {"type": "integer", "minimum": 0},
           "mean_assertion_pass_rate_delta_left_minus_right": {"type": ["number", "null"]},
           "mean_judge_score_delta_left_minus_right": {"type": ["number", "null"]},
+          "judge_paired_runs": {"type": "integer", "minimum": 0},
           "mean_tokens_delta_left_minus_right": {"type": ["number", "null"]},
           "mean_duration_ms_delta_left_minus_right": {"type": ["number", "null"]},
           "blind_pairwise_result": {"type": ["object", "null"]}

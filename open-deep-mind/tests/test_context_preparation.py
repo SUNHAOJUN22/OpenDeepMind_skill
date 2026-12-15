@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -71,7 +72,6 @@ class ContextPreparationTests(unittest.TestCase):
             method = root / "first-principles/METHOD.md"
             before = method.stat()
             method.write_bytes(method.read_bytes().replace(b"Principles", b"PRINCIPLES", 1))
-            import os
             os.utime(method, ns=(before.st_atime_ns, before.st_mtime_ns))
             second = PREP.prepare_context("p", root=root)
             self.assertNotEqual(first["context_sha256"], second["context_sha256"])
@@ -96,6 +96,45 @@ class ContextPreparationTests(unittest.TestCase):
             (root / "references/quality-gates.md").unlink()
             with self.assertRaises(FileNotFoundError):
                 PREP.prepare_context("p", root=root)
+
+    def test_redirected_context_matches_receipt_on_non_utf8_host(self):
+        script = str(ROOT / "scripts/prepare_context.py")
+        result = PREP.prepare_context("phi-p")
+        for fmt in ("json", "markdown"):
+            with self.subTest(fmt=fmt):
+                proc = subprocess.run(
+                    [sys.executable, script, "--route", "phi-p", "--format", fmt],
+                    capture_output=True, env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                data = proc.stdout if fmt == "markdown" else json.loads(proc.stdout)["context"].encode()
+                self.assertEqual(len(data), result["context_bytes"])
+                self.assertEqual(hashlib.sha256(data).hexdigest(), result["context_sha256"])
+
+    def test_empty_required_resources_are_rejected(self):
+        for name in ("SKILL.md", "references/quality-gates.md", "first-principles/METHOD.md"):
+            with self.subTest(resource=name), tempfile.TemporaryDirectory() as tmp:
+                root = self.fixture(tmp)
+                (root / name).write_bytes("\ufeff \n\t".encode())
+                with self.assertRaisesRegex(ValueError, name):
+                    PREP.prepare_context("p", root=root)
+
+    def test_over_nested_and_non_utf8_registry_fail_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.fixture(tmp)
+            registry = root / "MODULES.json"
+            original = registry.read_text(encoding="utf-8")
+            registry.write_bytes(original.encode("utf-16"))
+            with self.assertRaises(UnicodeError):
+                PREP.prepare_context("p", root=root)
+            prefix = original.rstrip()[:-1] + ', "extra": '
+            registry.write_text(prefix + '"\\ud800"}', encoding="utf-8")
+            with self.assertRaises(UnicodeError):
+                PREP.prepare_context("p", root=root)
+            for depth in (129, 2500):
+                registry.write_text(prefix + "[" * depth + "0" + "]" * depth + "}", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "nesting"):
+                    PREP.prepare_context("p", root=root)
 
     def test_public_cli_outputs_manifest_and_rejects_unauthorized_triz(self):
         script = str(ROOT / "scripts/prepare_context.py")
