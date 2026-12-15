@@ -1,123 +1,149 @@
 # OpenDeepMind_skill
 
-![Version](https://img.shields.io/badge/version-1.3.0-1f6feb)
+[English](README.md) · [技能入口](open-deep-mind/SKILL.md) · [科学指南](docs/scientific-guide.zh-CN.md) · [评测设计](BENCHMARK.md) · [引用信息](CITATION.cff)
 
-**先确认问题成立，再构建显式模型，最后选择可检验的下一步。**
+![版本](https://img.shields.io/badge/version-1.3.0-1f6feb)
+[![自动检查](https://github.com/SUNHAOJUN22/OpenDeepMind_skill/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/SUNHAOJUN22/OpenDeepMind_skill/actions/workflows/validate.yml)
 
-[English](README.md) · [科学指南](docs/scientific-guide.zh-CN.md) · [技能路由](open-deep-mind/SKILL.md) · [架构合同](open-deep-mind/ARCHITECTURE.md) · [评测入口](BENCHMARK.md) · [模块注册表](open-deep-mind/MODULES.json) · [版本](VERSION)
+**什么样的观测结果会让我们改变判断？** OpenDeepMind 帮助 AI 智能体梳理一项建议依赖的证据和假设，提出有竞争力的另一种解释，并设计能区分两种解释的试验。
 
-![整图由 AI 生成：三个隔离的推理模块与独立评测层](docs/assets/ai-generated/architecture.png)
+项目提供一个可移植的 Agent Skill，以及检查论断与推理关系、准备模型上下文、核对评测记录的 Python 工具。本地工具只用 Python 标准库。推理模型由使用该技能的智能体平台提供。
 
-OpenDeepMind 是一个包含三个独立方法模块的可移植 Agent Skill。兼容宿主提供模型；仓库提供规范方法、带类型的证据合同、绑定源文件身份的上下文准备器，以及仅依赖 Python 标准库的验证工具。评测层观察记录中的行为，不参与运行时路由。
+## 用示例检查一份决策记录
 
-## 一、选择路线与交付物
+一个三人开发团队正在考虑拆分微服务。团队希望独立发布能缩短交付周期。这项判断中，哪些已经有证据，哪些还需要验证？
 
-| 路线或工具 | 用途 | 可检查产物 |
-|---|---|---|
-| **Φ8**，Φ0–Φ7 | 审查定义、证据、边界、尺度与价值 | [Foundation Charter](open-deep-mind/first-philosophy/METHOD.md) |
-| **P9**，P1–P9 | 分解、建模、竞争模型、证伪与决策 | [模型与决策合同](open-deep-mind/first-principles/METHOD.md) |
-| **T10**，T1–T10 | 显式请求后生成工程发明概念 | [TRIZ 候选](open-deep-mind/triz/ROUTER.md)，返回 P 验证 |
-| 上下文准备 | 只读取选定规范路线与共享门禁 | `PREPARED_NOT_EXECUTED`、源文件哈希、字节数 |
-| 论断账本 | 检查类型、引用、循环与数值边界 | 结构诊断；confidence 需要校准依据 |
-| 行为评测 | 验证运行、评分与可比配对 | 描述性聚合 JSON；仍需独立认证 |
-
-TRIZ **仅显式启用**。任务困难或出现矛盾不会自动触发它；Φ 不调用 TRIZ，TRIZ 概念必须返回 P 做物理与证据验证。评测层不是第四个推理模块。
-
-## 二、先运行检查
-
-核心工具只需 Python 标准库，维护中的 CI 使用 Python 3.12。在源码检出目录执行：
+安装 Git 和 Python 3.12 后，运行下列命令检查[示例论断记录](open-deep-mind/assets/example-ledger.json)。这个步骤无需 API 密钥。
 
 ```bash
 git clone https://github.com/SUNHAOJUN22/OpenDeepMind_skill.git
 cd OpenDeepMind_skill
-python open-deep-mind/scripts/validate_repository.py .
 python open-deep-mind/scripts/validate_ledger.py open-deep-mind/assets/example-ledger.json
+```
+
+```json
+{"ok": true, "analysis_id": "architecture-001", "claims": 5, "inferences": 1, "acyclic": true}
+```
+
+检查结果显示，示例包含 5 条论断和 1 条推理，依赖关系中没有循环。沿着下面四份记录，可以看到团队怎样从已知事实走到下一步行动。
+
+| 记录 | 示例中的关键信息 |
+|---|---|
+| [问题界定](open-deep-mind/first-philosophy/example-foundation-charter.json) | 一个组件可以发布，其他无关组件无需配合发布，才算独立发布。统计需要跨组件协调的发布占比。 |
+| [论断与依据](open-deep-mind/assets/example-ledger.json) | `O1` 记录团队有三人。`C1` 规定核心事务必须保持强一致性。`A1` 将“拆分能加快交付”列为尚有争议的假设。 |
+| [模型与约束](open-deep-mind/first-principles/example-model-contract.json) | 在未来 12 个月的时间尺度上，比较发布协调成本与独立运维多个服务的负担。 |
+| [决策与复审](open-deep-mind/first-principles/example-decision-record.json) | 先保留模块化单体架构，记录发布协调耗时，试行模块独立发布。若发布冲突仍然突出，再评估是否拆分服务。 |
+
+示例文件中已经写入决策。命令检查字段、引用、数值范围和依赖关系。证据是否属实、置信度是否经过校准，需要结合原始材料另行判断。
+
+## 如何接入智能体
+
+将完整的 [`open-deep-mind/` 目录](open-deep-mind/) 注册到兼容 Agent Skills 的平台，保留子目录结构，供[技能入口](open-deep-mind/SKILL.md)按任务读取方法和共用检查项。要先核对本次准备了哪些文件，可在仓库根目录执行下列命令。
+
+```bash
 python open-deep-mind/scripts/prepare_context.py --route phi-p --format manifest
 ```
 
-通过宿主的技能发现机制暴露 `open-deep-mind/`。默认上下文预算为含标签的 256 KiB。`--route triz --triz-requested` 声明显式请求并加载用于验证的 P；它不是独立授权证明。准备上下文不等于执行模型，也不测量质量、token、费用或模型延迟。
+输出列出 `first-philosophy` 和 `first-principles` 两个模块，以及各源文件的 SHA-256 和 UTF-8 字节数。`PREPARED_NOT_EXECUTED` 表示上下文已备好，尚未调用模型。改用 `--format markdown` 可以直接读取正文，`--format json` 同时返回正文和清单。默认上限为 256 KiB，包含来源标签。
 
-任务输入应包含决策目标、系统边界、条件、证据、硬约束、未知项和复审触发条件，并要求强竞争模型及有区分力的证伪条件。八类论断必须分开：**D** 定义、**O** 观测、**L** 定律、**C** 约束、**A** 假设、**E** 经验闭合、**V** 价值、**U** 未知。
+以材料研究为例，附上自己的实验记录后，可以这样向智能体提问。
 
-## 三、简洁技术路线
+> 两种树脂配方的试样经历了不同的冷却过程。现有数据能否支持将刚度差异归因于配方？请分列实测结果和假设，提出最有竞争力的另一种解释，设计一组能推翻首选解释的对照试验。给出新配方建议前，先说明还缺哪些测试条件。
 
-![整图由 AI 生成：简洁技术路线，含 TRIZ 显式请求与返回验证](docs/assets/ai-generated/roadmap.png)
+| 路线 | 适用情形 | 预期输出 |
+|---|---|---|
+| [`phi` · 第一哲学 Φ8](open-deep-mind/first-philosophy/METHOD.md) | 研究对象、证据标准或系统边界仍有争议 | 工作定义、可接受的前提和影响判断的未知项 |
+| [`p` · 第一性原理 P9](open-deep-mind/first-principles/METHOD.md) | 目标明确，需要区分不同机制 | 模型、备选解释、证伪条件与决策记录 |
+| [`phi-p` · 先 Φ 后 P](open-deep-mind/ARCHITECTURE.md) | 问题的界定方式会影响模型选择 | 经审查的问题定义，以及可追溯到证据的判断 |
+| [`triz` · 工程发明 T10](open-deep-mind/triz/ROUTER.md) | 用户明确要求或接受对工程问题使用 TRIZ | 候选方案，交回 P 模块检查可行性与证据 |
 
-每个结论绑定其前提与证据。定量问题先写观测模型与可行域：
+命令行选择 `--route triz` 时须同时提供 `--triz-requested`。发现性能权衡不会自动启用 TRIZ。评测案例始终与推理上下文分开。
+
+![OpenDeepMind 的三个推理模块与独立评测层](docs/assets/ai-generated/architecture.png)
+
+## 已验证到什么程度
+
+| 范围 | 证据与边界 |
+|---|---|
+| 本地软件 | Linux、Python 3.12 环境下 197 项回归测试全部通过。[自动检查流程](.github/workflows/validate.yml)还覆盖三个模块、示例记录、评测定义、查询工具和编译。 |
+| 上下文准备 | 四条路线实际输出的字节数及哈希均与清单相符。Linux 下分别设置 ASCII、GBK、CP1252 和 UTF-8，重定向结果一致。当前修订版尚未在原生 Windows 环境实测。 |
+| TRIZ 数据 | [矩阵异常记录](open-deep-mind/triz/resources/matrix_anomalies.json)保留第 19 行第 9 列的重复原理编号。查询工具同时显示原始记录和去重结果。校验时会提示这条已知警告。 |
+| 模型表现 | 仓库提供评测设计和汇总程序。尚无经独立核验并公开的推理质量、成本或延迟对比结果。 |
+
+在仓库根目录执行以下命令，可复查软件验证结果。
+
+```bash
+python open-deep-mind/scripts/validate_repository.py .
+python -m unittest discover -s open-deep-mind/tests -p "test_*.py"
+```
+
+<details>
+<summary><strong>检查评测设计，运行一个空白验证工作区</strong></summary>
+
+[评测方案](open-deep-mind/evals/benchmark-config.json)有 60 个案例，其中训练集 36 个、验证集 12 个、留出集 12 个。三种配置覆盖全部验证案例，第四种配置仅在 2 个适用案例中禁用 TRIZ 做消融对照。每项重复 3 次，验证集共需 $(12\times3+2)\times3=114$ 次运行。
+
+```bash
+python open-deep-mind/evals/scripts/validate_evals.py
+python open-deep-mind/evals/scripts/create_workspace.py --iteration 1 --split validation --workspace ../OpenDeepMind_skill-workspace
+python open-deep-mind/evals/scripts/aggregate_benchmark.py ../OpenDeepMind_skill-workspace/iteration-1
+```
+
+新建工作区的输出应为 `design_expected_runs=114`、`complete_runs=0`。程序保留已有工作区。再次创建时请同步修改 `--iteration` 参数和汇总命令中的目录编号。外部执行器填入回答和评分记录后，只需重新运行汇总命令。
+
+对于指标 $z$，设 $I_z$ 为执行条件可比且两侧均有观测值的配对集合。两种配置的平均差值为
 
 $$
-y=\mathcal H(x,\theta)+\epsilon,\qquad \mathcal X_f=\{x:h(x)=0,\ g(x)\le0\}.
+\overline{\Delta z}=\frac{1}{|I_z|}\sum_{i\in I_z}(z_{L,i}-z_{R,i}).
 $$
 
-$x$ 是状态或决策，$\theta$ 是参数，$\mathcal H$ 是观测算子，$\epsilon$ 是明确说明的噪声／模型差异项。单位、参数来源、初始／边界条件、闭合、适用域和证伪条件共同组成合同。诊断评分再高也不能覆盖红色阻断项。
+没有有效配对时返回 `null`。[评测规则](open-deep-mind/evals/README.md)列明模型版本、采样与推理设置、工具权限、输入路径顺序和 SHA-256 的匹配要求。程序单列缺少模型版本信息的配对。材料齐全时仍保留 `publication_ready=false`，实际执行和独立评分需要另行核验。
 
-## 四、统计力学与物理思想
+</details>
 
-![整图由 AI 生成：系综假设、可观测量、竞争模型与证伪](docs/assets/ai-generated/algorithm.png)
+<details>
+<summary><strong>查看科学建模与证据要求</strong></summary>
 
-对于声明清楚的平衡 NVT 系综，$T>0$、微观态能量为 $E_i$：
+![从问题界定、模型检验到复审的技术路线](docs/assets/ai-generated/roadmap.png)
+
+[论断记录规范](open-deep-mind/assets/claim-ledger.schema.json)区分定义、观测、定律、约束、假设、经验闭合关系、价值判断和未知项，分别记为 `D/O/L/C/A/E/V/U`。[质量检查](open-deep-mind/references/quality-gates.md)要求优先处理足以阻止结论成立的问题。
+
+定量建模需要明确观测过程和可行域。
 
 $$
-\beta=(k_BT)^{-1},\quad Z=\sum_i e^{-\beta E_i},\quad p_i=\frac{e^{-\beta E_i}}Z,\quad \langle A\rangle=\sum_i p_i A_i.
+y=\mathcal H(x,\theta)+\epsilon,\qquad \mathcal X_f=\{x:h(x)=0,\ g(x)\le 0\}.
+$$
+
+其中，$y$ 为观测值，$x$ 为状态或决策变量，$\theta$ 为参数，$\mathcal H$ 为观测算子，$\epsilon$ 为测量误差或模型偏差。$h$ 和 $g$ 分别给出等式与不等式约束。还需说明单位、参数来源、边界条件、适用范围，以及什么试验结果会推翻模型。
+
+![平衡系综的假设、预测与竞争解释](docs/assets/ai-generated/algorithm.png)
+
+以离散正则系综为例。粒子数和体积固定，体系处于热平衡，$T>0$，配分函数有限。微观态 $i$ 的能量和观测量分别为 $E_i$、$A_i$。$k_B$ 为玻尔兹曼常数，$\beta E_i$ 无量纲。
+
+$$
+\beta=(k_BT)^{-1},\quad Z=\sum_i e^{-\beta E_i},\quad p_i=\frac{e^{-\beta E_i}}{Z},\quad \langle A\rangle=\sum_i p_i A_i.
 $$
 
 $$
 F=-k_BT\ln Z,\qquad S=-k_B\sum_i p_i\ln p_i.
 $$
 
-这些是**物理建模模板**，其中 $\beta E_i$ 必须无量纲；本技能没有实现系综求解器。热力学熵与论断不确定性分别解释。跨尺度结论必须有桥接模型、信息损失说明和验证域。[科学指南](docs/scientific-guide.zh-CN.md) 展开来源、简并度、极限、守恒、贝叶斯更新、EVSI 和实现映射。原理来源：[Tong 统计物理讲义](https://www.damtp.cam.ac.uk/user/tong/statphys/statmechhtml/S1.html)。
+这些关系式示范如何写清亥姆霍兹自由能 $F$ 和热力学熵 $S$ 的计算前提。数值计算需接入外部求解器。跨尺度预测还要说明尺度映射、信息损失和验证范围。详见[科学指南](docs/scientific-guide.zh-CN.md)及 [Tong 统计物理讲义](https://www.damtp.cam.ac.uk/user/tong/statphys/statmechhtml/S1.html)。
 
-## 五、先验证证据，再报告效果
+</details>
 
-[评测定义](open-deep-mind/evals/benchmark-config.json) 包含 60 个案例，固定为 36／12／12 训练、验证、留出集，四种配置、三次重复；验证设计有 114 个预期槽位。这是实验设计数量，不是已完成模型运行数。
+<details>
+<summary><strong>查看相关研究项目</strong></summary>
 
-```bash
-python open-deep-mind/evals/scripts/validate_evals.py
-python open-deep-mind/evals/scripts/create_workspace.py --iteration 1 --split validation --workspace ../OpenDeepMind_skill-workspace
-```
+![七个独立研究项目之间的拟议接口](docs/assets/ai-generated/seven-repo-roadmap.png)
 
-有授权的外部执行器必须提供真实回答、运行记录和评分证据。配对要求模型／版本相容，并严格匹配声明的采样、推理设置、工具权限、输入路径／哈希数组及顺序。同一字面路径声明冲突 SHA-256 会使运行无效；不同路径允许哈希相同。
+虚线表示拟议接口。每项数据交换都需要明确单位、来源和验收要求。[研究归档](research/README.md)记录历史结果及复现条件。[插图记录](docs/assets/ai-generated/README.md)说明各幅 AI 生成概念图的来源。
 
-填入真实记录后运行：
+</details>
 
-```bash
-python open-deep-mind/evals/scripts/aggregate_benchmark.py ../OpenDeepMind_skill-workspace/iteration-1
-```
+## 发行目录与引用
 
-对可比配对 $I$，只在实际记录指标 $z$ 的配对集合 $I_z$ 上统计：
+[发行版本](VERSION)和[引用信息](CITATION.cff)对应 [`open-deep-mind/`](open-deep-mind/) 目录。[仓库内适配器](.agents/skills/open-deep-mind/SKILL.md)使用 [V16 接入工作](https://github.com/SUNHAOJUN22/OpenDeepMind_skill/commit/a68c17d1e3f8939d780c078ddfe5191bdff977ad)引入的单独元数据。安装和引用本项目时，以正式发行目录和[模块注册表](open-deep-mind/MODULES.json)为准。
 
-$$
-\overline{\Delta z}=|I_z|^{-1}\sum_{i\in I_z}(z_{L,i}-z_{R,i}),\qquad I_z\subseteq I.
-$$
+原创代码采用 Apache-2.0，原创文档和插图采用 CC BY 4.0。详细适用范围见[许可证](LICENSE.md)、[第三方声明](NOTICE.md)和 [TRIZ 的 MIT 声明](open-deep-mind/triz/VENDORED_LICENSE.md)。本项目独立维护，与 Google DeepMind、OpenAI、Anthropic、MATRIZ、Altshuller Institute 及所引用项目的维护者无隶属或背书关系。
 
-空样本返回 null，缺失观测不能当作零。配对被排除时，单侧有效观测仍然保留。完整 CLI 在产物完整时使用 `publication_status=EVIDENCE_COMPLETE_AWAITING_INDEPENDENT_ATTESTATION`，兼容辅助函数使用 `status=ARTIFACT_SET_COMPLETE`。**两者均保持 `publication_ready=false`。** 元数据一致性不能认证真实执行、输入字节、独立评分或发布资格。参见[评测合同](open-deep-mind/evals/README.md)。
-
-## 六、执行原有软件验收
-
-```bash
-python open-deep-mind/scripts/validate_repository.py .
-python open-deep-mind/scripts/validate_ledger.py open-deep-mind/assets/example-ledger.json
-python open-deep-mind/first-philosophy/scripts/validate_module.py
-python open-deep-mind/first-principles/scripts/validate_module.py
-python open-deep-mind/triz/scripts/validate_triz_module.py
-python open-deep-mind/evals/scripts/validate_evals.py
-python open-deep-mind/triz/scripts/lookup_matrix.py --improve 1 --worsen 3 --json
-python open-deep-mind/triz/scripts/lookup_standard_solution.py 1.2.1 --json
-python -m unittest discover -s open-deep-mind/tests -p 'test_*.py'
-python -m compileall -q open-deep-mind
-git diff --check
-```
-
-[CI](https://github.com/SUNHAOJUN22/OpenDeepMind_skill/actions/workflows/validate.yml) 验证提交绑定的源码。软件验收确认仓库合同，行为改善需真实配对实验。案例分布、留出隔离、基线固定提交、评分锚点与发布门禁均需保留。数值边界和排障详见[科学指南](docs/scientific-guide.zh-CN.md)与[修复记录](docs/acceptance-repair.md)。
-
-## 七、七个独立仓库的概念研究总路线
-
-![整图由 AI 生成：七个独立仓库的技术总路线](docs/assets/ai-generated/seven-repo-roadmap.png)
-
-虚线表示拟议交接，需要显式数据合同、单位、来源与验收；它不代表已经实现的整合平台。以上每张现用科学示意图都是完整 imagegen 原图；[AI 图像记录](docs/assets/ai-generated/README.md) 保留精确提示词、字节哈希与检查说明，历史矢量图以[归档链接](docs/assets/README.md) 保留。
-
-本独立项目与 Google DeepMind、OpenAI、Anthropic、MATRIZ、Altshuller Institute 或引用仓库维护者不存在隶属或背书关系。[许可证](LICENSE.md) · [第三方声明](NOTICE.md) · [更新记录](CHANGELOG.md)。
-
-## 已整合的研究记录
-
-[研究源码与历史报告](research/README.md)集中保存已收敛研究分支中的独有材料，并记录来源身份和复现条件。
+[更新记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全问题报告](SECURITY.md) · [验证记录](docs/acceptance-repair.md)
